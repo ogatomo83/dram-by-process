@@ -19,7 +19,7 @@ fn work() -> usize {
 fn records_heap_and_stack_without_reentrancy() {
     let path = std::env::temp_dir().join("dram-record-roundtrip.dram");
     let session = dram::init(&path).unwrap();
-    dram::mark("work");
+    dram::mark!("work");
     let n = work();
     session.finish().unwrap();
     assert_eq!(n, 32);

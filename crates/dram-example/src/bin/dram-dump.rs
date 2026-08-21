@@ -65,6 +65,14 @@ fn main() -> std::io::Result<()> {
                     format!("var  {} : {size} B @ {addr:#x}", trace.strings.resolve(name))
                 }
                 Event::VarDeath { addr } => format!("var† @ {addr:#x}"),
+                Event::StackDelta { base, span, sp, blob } => format!(
+                    "stack δ {:>5} B of {span} B  [{:#x}..{base:#x}) sp={sp:#x}",
+                    trace.blob(blob).len(),
+                    base - span as u64
+                ),
+                Event::BlockData { addr, len, blob } => {
+                    format!("bytes {len:>6} B @ {addr:#x} ({} B blob)", trace.blob(blob).len())
+                }
                 Event::Mark { label } => format!("── {} ──", trace.strings.resolve(label)),
             };
             let region = match rec.event.region() {
@@ -82,6 +90,7 @@ fn main() -> std::io::Result<()> {
     println!("  dealloc     : {deallocs}");
     println!("  realloc     : {reallocs}");
     println!("interned names: {}", trace.strings.len());
+    println!("blobs         : {} ({} B)", trace.blobs.len(), trace.blob_bytes());
     println!("max stack depth: {max_depth}");
     println!("peak live heap : {peak_bytes} B");
     println!("leaked at end  : {live_bytes} B in {} blocks", live.len());

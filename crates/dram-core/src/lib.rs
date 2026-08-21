@@ -5,10 +5,14 @@
 
 use serde::{Deserialize, Serialize};
 
+
+pub mod delta;
 pub mod format;
+pub mod replay;
 pub mod strings;
 
-pub use format::{TraceReader, TraceWriter};
+pub use format::{BlobId, Trace, TraceReader, TraceWriter};
+pub use replay::{HeapBlock, Replay, StackWindow, State, ThreadState, VarInfo, settled_index};
 pub use strings::{StrId, StringTable};
 
 /// 全スレッドを跨ぐ単調増加カウンタ。イベントの**全順序**を与える。
@@ -47,6 +51,17 @@ pub enum Event {
     VarBirth { name: StrId, addr: u64, size: u32 },
     VarDeath { addr: u64 },
 
+    // ---- メモリ内容 ----
+    /// スタック領域の差分。
+    ///
+    /// バッファは `[base - span, base)` を表し、blob 内の offset はその先頭からの相対。
+    /// `base` を高位アドレス側に固定しているのは、スタックが下方向に伸びても
+    /// バッファとアドレスの対応がずれないようにするため。
+    /// `sp` は撮影時点のスタックポインタで、これより下は未使用領域。
+    StackDelta { base: u64, span: u32, sp: u64, blob: BlobId },
+    /// ヒープブロック 1 個の内容。前回からハッシュが変わったものだけ出る。
+    BlockData { addr: u64, len: u32, blob: BlobId },
+
     // ---- 任意マーカ ----
     Mark { label: StrId },
 }
@@ -59,14 +74,20 @@ impl Event {
             Event::Realloc { new_addr, .. } => Some(new_addr),
             Event::Enter { sp, .. } | Event::Leave { sp, .. } => Some(sp),
             Event::VarBirth { addr, .. } | Event::VarDeath { addr } => Some(addr),
+            Event::StackDelta { sp, .. } => Some(sp),
+            Event::BlockData { addr, .. } => Some(addr),
             Event::Mark { .. } => None,
         }
     }
 
     pub fn region(&self) -> Region {
         match self {
-            Event::Alloc { .. } | Event::Realloc { .. } | Event::Dealloc { .. } => Region::Heap,
-            Event::Enter { .. } | Event::Leave { .. } | Event::VarBirth { .. } | Event::VarDeath { .. } => Region::Stack,
+            Event::Alloc { .. } | Event::Realloc { .. } | Event::Dealloc { .. } | Event::BlockData { .. } => Region::Heap,
+            Event::Enter { .. }
+            | Event::Leave { .. }
+            | Event::VarBirth { .. }
+            | Event::VarDeath { .. }
+            | Event::StackDelta { .. } => Region::Stack,
             Event::Mark { .. } => Region::Meta,
         }
     }

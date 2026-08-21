@@ -42,17 +42,17 @@ fn main() -> io::Result<()> {
     let path = std::env::args().nth(1).unwrap_or_else(|| "trace.dram".to_string());
     let session = dram::init(&path)?;
 
-    dram::mark("fib");
+    dram::mark!("fib");
     let mut memo = vec![None; 25];
     let answer = fib(24, &mut memo);
 
-    dram::mark("grow_and_drop");
+    dram::mark!("grow_and_drop");
     grow_and_drop();
 
-    dram::mark("churn");
+    dram::mark!("churn");
     churn();
 
-    dram::mark("done");
+    dram::mark!("done");
     let dropped = dram::dropped_events();
     session.finish()?;
 

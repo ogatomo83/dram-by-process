@@ -31,8 +31,10 @@ pub fn trace(attr: TokenStream, item: TokenStream) -> TokenStream {
 
     let body = &func.block;
     // module_path! を前置して、同名関数がモジュール違いで潰れないようにする。
+    // sp は**計装対象の関数のフレーム内**で取る必要がある。`__frame` の中で
+    // 取ると、そちらのフレーム (対象より深い位置) の値になってしまう。
     let instrumented = quote! {{
-        let __dram_frame = ::dram::__frame(concat!(module_path!(), "::", #name));
+        let __dram_frame = ::dram::__frame(concat!(module_path!(), "::", #name), ::dram::sp!());
         #body
     }};
 
@@ -84,7 +86,7 @@ fn instrument_lets(func: &mut ItemFn) {
             // 生成した名前が non_snake_case を踏まないように抑制しておく。
             let registration: Stmt = syn::parse_quote! {
                 #[allow(non_snake_case)]
-                let #guard = ::dram::__slot_of(#var_name, &#ident);
+                let #guard = ::dram::__slot_of(#var_name, &#ident, ::dram::sp!());
             };
             out.push(registration);
         }
