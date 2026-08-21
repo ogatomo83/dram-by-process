@@ -161,8 +161,190 @@ impl HexView<'_> {
     }
 }
 
+impl HexView<'_> {
+    /// 貼り付け用のテキストに落とす。
+    ///
+    /// 画面と違って色が使えないので、生死の境目は区切り線で示す。
+    /// 同じ内容の行が続くところは `*` 1 行に畳む (`hexdump -C` と同じ作法)。
+    /// ゼロが数千行続くだけで貼り付け先が溢れるため、これが無いと共有に使えない。
+    pub fn to_text(&self, header: &str) -> String {
+        let mut out = String::with_capacity(self.bytes.len() * 4);
+        for line in header.lines() {
+            out.push_str("# ");
+            out.push_str(line);
+            out.push('\n');
+        }
+        out.push_str("# '*' は直前の行と同じ内容が続くことを示す\n");
+
+        let rows = self.bytes.len().div_ceil(COLS);
+        let mut folded = false;
+        let mut sp_marked = self.live_from.is_none();
+
+        for row in 0..rows {
+            let start = row * COLS;
+            let end = (start + COLS).min(self.bytes.len());
+            let addr = self.base + start as u64;
+
+            // 生死の境目に線を入れる。ここより下 (アドレス大) が生きている側。
+            let mut crosses_sp = false;
+            if !sp_marked {
+                if let Some(sp) = self.live_from {
+                    if addr >= sp {
+                        out.push_str(&format!(
+                            "{:-<58} sp = {sp:#x} (これより下が生存)\n",
+                            ""
+                        ));
+                        sp_marked = true;
+                        crosses_sp = true;
+                    }
+                }
+            }
+
+            // 直前と同じ内容なら畳む。ただし次の 3 つは必ず出す:
+            // 最初と最後の行 (両端が分からないと貼られた側が位置を復元できない)、
+            // そして sp の行 (境界線だけあって中身が見えないのでは意味がない)。
+            let same_as_prev = row > 0
+                && end - start == COLS
+                && self.bytes[start - COLS..start] == self.bytes[start..end];
+            if same_as_prev && row + 1 < rows && !crosses_sp {
+                if !folded {
+                    out.push_str("*\n");
+                    folded = true;
+                }
+                continue;
+            }
+            folded = false;
+
+            out.push_str(&format!("{addr:010x}  "));
+            for i in start..start + COLS {
+                if i % 8 == 0 && i != start {
+                    out.push(' ');
+                }
+                if i >= end {
+                    out.push_str("   ");
+                } else {
+                    out.push_str(&format!("{:02x} ", self.bytes[i]));
+                }
+            }
+            out.push(' ');
+            for i in start..end {
+                let b = self.bytes[i];
+                out.push(if (0x20..0x7f).contains(&b) { b as char } else { '.' });
+            }
+            out.push('\n');
+        }
+        out
+    }
+}
+
 fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t) as u8;
     Color32::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view<'a>(bytes: &'a [u8], live_from: Option<u64>) -> HexView<'a> {
+        HexView {
+            bytes,
+            base: 0x1000,
+            last_write: &[],
+            fallback_write: 0,
+            now: 0,
+            live_from,
+            bands: &[],
+            scroll_to: None,
+            palette: Palette::default(),
+        }
+    }
+
+    /// 畳み込みが無いと、ゼロが数千行続くだけで貼り付け先が溢れる。
+    /// これが機能しないとコピー機能の意味が無い。
+    #[test]
+    fn folds_long_runs_of_identical_rows() {
+        let mut bytes = vec![0u8; 16 * 500];
+        bytes[16 * 400] = 0xab; // 途中に 1 バイトだけ違う行を作る
+
+        let text = view(&bytes, None).to_text("test");
+        let body: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
+
+        assert!(body.len() < 20, "500 rows should fold to a handful, got {}", body.len());
+        assert!(body.iter().any(|l| *l == "*"), "no fold marker emitted");
+        assert!(
+            body.iter().any(|l| l.contains("ab")),
+            "the one differing row must survive folding"
+        );
+    }
+
+    /// 範囲の両端が分からないと、貼られた側がどこの話か復元できない。
+    #[test]
+    fn always_emits_the_first_and_last_row() {
+        let bytes = vec![0u8; 16 * 100];
+        let text = view(&bytes, None).to_text("test");
+        let body: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
+
+        assert!(body[0].starts_with("0000001000"), "first row missing: {:?}", body[0]);
+        let last = body.last().unwrap();
+        let last_addr = 0x1000 + 16 * 99;
+        assert!(
+            last.starts_with(&format!("{last_addr:010x}")),
+            "last row missing: {last:?}"
+        );
+    }
+
+    /// 色が使えないテキストでは、生死の境目を線で示すしかない。
+    #[test]
+    fn marks_where_the_live_region_starts() {
+        let bytes = vec![0u8; 16 * 10];
+        let sp = 0x1000 + 16 * 4;
+        let text = view(&bytes, Some(sp)).to_text("test");
+
+        let lines: Vec<&str> = text.lines().collect();
+        let sep = lines.iter().position(|l| l.contains("sp = ")).expect("no sp separator");
+        let row = lines
+            .iter()
+            .position(|l| l.starts_with(&format!("{sp:010x}")))
+            .expect("sp row missing");
+        assert_eq!(sep + 1, row, "the separator must sit directly above the sp row");
+    }
+
+    /// 畳んだ行を戻せば元のバイト列に一致すること。
+    /// 「短いが嘘」では共有に使えない。
+    #[test]
+    fn folded_text_still_describes_every_byte() {
+        let mut bytes = vec![0u8; 16 * 40];
+        bytes[16 * 10..16 * 11].fill(0x11);
+        bytes[16 * 30..16 * 31].fill(0x22);
+
+        let text = view(&bytes, None).to_text("test");
+        let mut rebuilt = vec![0u8; 0];
+        let mut last_row: Option<Vec<u8>> = None;
+
+        for line in text.lines().filter(|l| !l.starts_with('#')) {
+            if line == "*" {
+                // 次に出る行のアドレスまで、直前の行を繰り返す。
+                continue;
+            }
+            let addr = usize::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap();
+            let at = addr - 0x1000;
+            if rebuilt.len() < at {
+                let fill = last_row.clone().expect("fold before any row");
+                while rebuilt.len() < at {
+                    rebuilt.extend_from_slice(&fill);
+                }
+            }
+            let row: Vec<u8> = line[12..]
+                .split_whitespace()
+                .take_while(|t| t.len() == 2 && u8::from_str_radix(t, 16).is_ok())
+                .map(|t| u8::from_str_radix(t, 16).unwrap())
+                .collect();
+            rebuilt.extend_from_slice(&row);
+            last_row = Some(row);
+        }
+
+        assert_eq!(rebuilt, bytes, "folded text does not reconstruct the original bytes");
+    }
 }

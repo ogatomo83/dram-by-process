@@ -380,14 +380,11 @@ impl App {
                 };
                 let Some(b) = self.state.heap.get(&addr) else { return };
                 let status = match b.freed {
-                    None => RichText::new("live").color(LIVE_TEXT),
-                    Some(t) => RichText::new(format!("freed @tick {t}")).color(DEAD_TEXT),
+                    None => "live".to_string(),
+                    Some(t) => format!("freed @tick {t}"),
                 };
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("heap {addr:#x}  {} B", b.size)).monospace().strong());
-                    ui.label(status);
-                });
-                HexView {
+
+                let view = HexView {
                     bytes: &b.bytes,
                     base: addr,
                     last_write: &[],
@@ -398,8 +395,29 @@ impl App {
                     bands: &[],
                     scroll_to: None,
                     palette: Palette::default(),
-                }
-                .show(ui);
+                };
+
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("heap {addr:#x}  {} B", b.size)).monospace().strong(),
+                    );
+                    let color = if b.freed.is_some() { DEAD_TEXT } else { LIVE_TEXT };
+                    ui.label(RichText::new(&status).color(color));
+                    if ui
+                        .button("📋 コピー")
+                        .on_hover_text("このブロックの内容をクリップボードへ")
+                        .clicked()
+                    {
+                        let header = format!(
+                            "dram — heap {addr:#x}  {} B  {status}\n{}",
+                            b.size,
+                            self.position_line()
+                        );
+                        ui.ctx().copy_text(view.to_text(&header));
+                    }
+                });
+
+                view.show(ui);
             });
     }
 
@@ -424,17 +442,6 @@ impl App {
                 return;
             }
 
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!("stack t{tid}  [{:#x}..{:#x})", w.start(), w.base))
-                        .monospace()
-                        .strong(),
-                );
-                ui.label(RichText::new(format!("sp={:#x}", w.sp)).monospace().color(LIVE_TEXT));
-                ui.label(RichText::new("■ 生存").color(LIVE_TEXT));
-                ui.label(RichText::new("■ 幽霊 (pop 済み・上書き待ち)").color(DEAD_TEXT));
-            });
-
             let bands: Vec<Band> = th
                 .vars
                 .iter()
@@ -447,7 +454,7 @@ impl App {
                 })
                 .collect();
 
-            HexView {
+            let view = HexView {
                 bytes: &w.bytes,
                 base: w.start(),
                 last_write: &w.last_write,
@@ -457,9 +464,92 @@ impl App {
                 bands: &bands,
                 scroll_to: (self.follow_sp && self.playing).then_some(w.sp),
                 palette: Palette::default(),
-            }
-            .show(ui);
+            };
+
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("stack t{tid}  [{:#x}..{:#x})", w.start(), w.base))
+                        .monospace()
+                        .strong(),
+                );
+                ui.label(RichText::new(format!("sp={:#x}", w.sp)).monospace().color(LIVE_TEXT));
+                ui.label(RichText::new("■ 生存").color(LIVE_TEXT));
+                ui.label(RichText::new("■ 幽霊 (pop 済み・上書き待ち)").color(DEAD_TEXT));
+                let head = |range: &str| {
+                    format!(
+                        "dram — stack t{tid} ({range})\n{}\nwindow [{:#x}..{:#x})  sp={:#x}",
+                        self.position_line(),
+                        w.start(),
+                        w.base,
+                        w.sp
+                    )
+                };
+
+                if ui
+                    .button("📋 全体")
+                    .on_hover_text(
+                        "撮影範囲すべてをクリップボードへ。同じ内容が続く行は \
+                         * 1 行に畳むので、ゼロだらけでも短く収まる",
+                    )
+                    .clicked()
+                {
+                    ui.ctx().copy_text(view.to_text(&head("全体")));
+                }
+
+                if ui
+                    .button("📋 sp 付近")
+                    .on_hover_text(
+                        "sp の上下 512 B だけをコピーする。全体は行数が多く、\
+                         貼り付け先で切られることがある",
+                    )
+                    .clicked()
+                {
+                    let (lo, hi) = Self::near_sp_range(w);
+                    let near = HexView {
+                        bytes: &w.bytes[lo..hi],
+                        base: w.start() + lo as u64,
+                        last_write: &w.last_write[lo..hi],
+                        fallback_write: 0,
+                        now: self.state.tick,
+                        live_from: Some(w.sp),
+                        bands: &[],
+                        scroll_to: None,
+                        palette: Palette::default(),
+                    };
+                    ui.ctx().copy_text(near.to_text(&head("sp 付近")));
+                }
+            });
+
+            view.show(ui);
         });
+    }
+
+    /// sp の上下 512 B の範囲。上 = より深い側 (幽霊)、下 = 生きている側。
+///
+/// 全体をコピーすると数百行になり、貼り付け先で切られることがある。
+/// 見たいのはたいてい sp のまわりなので、そこだけ切り出せるようにしておく。
+fn near_sp_range(w: &dram_core::StackWindow) -> (usize, usize) {
+    const AROUND: usize = 512;
+    let at = w.index_of(w.sp).unwrap_or(w.bytes.len());
+    let lo = at.saturating_sub(AROUND) & !0xf;
+    let hi = (at + AROUND).min(w.bytes.len());
+    (lo, hi)
+}
+
+/// 貼り付けたテキストがどの時点のものか分かるようにする 1 行。
+    fn position_line(&self) -> String {
+        let ms = self
+            .trace
+            .records
+            .get(self.cursor.saturating_sub(1))
+            .map(|r| r.wall_ns as f64 / 1e6)
+            .unwrap_or(0.0);
+        format!(
+            "event {}/{}  tick {}  {ms:.3} ms",
+            self.cursor,
+            self.trace.records.len(),
+            self.state.tick
+        )
     }
 }
 
@@ -559,6 +649,36 @@ mod tests {
         }
     }
 
+    /// sp 付近の切り出しが、どんな sp の位置でも範囲外にならないこと。
+    /// ここを踏み外すとボタンを押した瞬間に落ちる。
+    #[test]
+    fn near_sp_range_stays_in_bounds() {
+        let trace = sample_trace();
+        let total = trace.records.len();
+        let mut app = App::new(trace);
+
+        for n in [0, 1, total / 4, total / 2, total * 3 / 4, total] {
+            app.seek(n);
+            for th in app.state.threads.values() {
+                let w = &th.stack;
+                if w.bytes.is_empty() {
+                    continue;
+                }
+                let (lo, hi) = App::near_sp_range(w);
+                assert!(lo <= hi, "inverted range at n={n}: {lo}..{hi}");
+                assert!(hi <= w.bytes.len(), "range past the end at n={n}: {hi}");
+                assert!(hi <= w.last_write.len(), "last_write is shorter than bytes");
+                // 実際にスライスしてみる。ここで落ちるならボタンでも落ちる。
+                let _ = &w.bytes[lo..hi];
+                let _ = &w.last_write[lo..hi];
+                // sp が窓の中にあるなら、切り出しに必ず含まれること。
+                if let Some(at) = w.index_of(w.sp) {
+                    assert!(lo <= at && at <= hi, "sp fell outside its own excerpt at n={n}");
+                }
+            }
+        }
+    }
+
     /// 表示されている内容が「空でない」こと。
     /// 落ちないだけのテストは、真っ黒な画面でも通ってしまう。
     #[test]
@@ -579,3 +699,4 @@ mod tests {
         assert!(with_bytes > 0, "no heap block has its contents recorded");
     }
 }
+
