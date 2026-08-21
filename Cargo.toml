@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/dram-core",
+    "crates/dram-record",
+    "crates/dram-macros",
+    "crates/dram",
+    "crates/dram-example",
+]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+dram-core = { path = "crates/dram-core" }
+dram-record = { path = "crates/dram-record" }
+dram-macros = { path = "crates/dram-macros" }
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", features = ["use-std"] }
+
+# 記録対象は最適化でローカル変数がレジスタに載るとスタックに現れないため、
+# 可視化用のプロファイルは opt-level=0 + debug 情報つきを既定にする。
+[profile.dev]
+opt-level = 0
+debug = 2

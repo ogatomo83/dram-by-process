@@ -1,0 +1,10 @@
+[package]
+name = "dram-core"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "Event schema and .dram trace file format shared by recorder and viewer"
+
+[dependencies]
+serde.workspace = true
+postcard.workspace = true

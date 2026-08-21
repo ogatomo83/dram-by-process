@@ -1,0 +1,9 @@
+[package]
+name = "dram-record"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "In-process recorder: tracing global allocator and stack frame instrumentation"
+
+[dependencies]
+dram-core.workspace = true

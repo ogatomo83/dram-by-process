@@ -1,0 +1,11 @@
+[package]
+name = "dram"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "Record heap and stack activity of a Rust program and replay it as an animation"
+
+[dependencies]
+dram-core.workspace = true
+dram-record.workspace = true
+dram-macros.workspace = true

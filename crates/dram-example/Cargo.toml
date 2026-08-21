@@ -1,0 +1,10 @@
+[package]
+name = "dram-example"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+dram = { path = "../dram" }
+dram-core.workspace = true

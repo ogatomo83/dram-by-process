@@ -1,0 +1,14 @@
+[package]
+name = "dram-macros"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "#[dram::trace] instrumentation attribute"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+syn = { version = "2", features = ["full"] }
+quote = "1"
+proc-macro2 = "1"
