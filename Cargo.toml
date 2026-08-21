@@ -6,6 +6,7 @@ members = [
     "crates/dram-macros",
     "crates/dram",
     "crates/dram-example",
+    "crates/dram-viewer",
 ]
 
 [workspace.package]
@@ -25,3 +26,8 @@ postcard = { version = "1", features = ["use-std"] }
 [profile.dev]
 opt-level = 0
 debug = 2
+
+# 依存クレート (egui など) だけは最適化する。ワークスペース自身のクレートは
+# opt-level = 0 のままなので、記録対象のローカル変数はスタックに残る。
+[profile.dev.package."*"]
+opt-level = 2

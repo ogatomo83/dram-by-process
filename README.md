@@ -10,9 +10,8 @@ Rust プログラムのヒープとスタックの動きを記録し、あとか
 | `dram-record` | 記録側。計装アロケータとフレーム計装 |
 | `dram-macros` | `#[dram::trace]` |
 | `dram` | 上記3つのファサード。利用者はこれだけを依存に足す |
+| `dram-viewer` | egui ビューア。hex ビューでメモリの中身を再生する |
 | `dram-example` | サンプル記録対象 + `dram-dump` CLI |
-
-`dram-viewer` (egui) は未着手。
 
 ## 使い方
 
@@ -38,9 +37,30 @@ fn main() -> std::io::Result<()> {
 粒度を変えたいときは `dram::init_with(path, dram::Config { .. })`。
 
 ```
-cargo run --bin dram-example -- trace.dram
-cargo run --bin dram-dump   -- trace.dram -v
+cargo run --bin dram-example -- trace.dram   # 記録
+cargo run --bin dram-viewer -- trace.dram    # 再生 (GUI)
+cargo run --bin dram-dump   -- trace.dram -v # 再生 (テキスト)
 ```
+
+## ビューア
+
+```
+dram-viewer <trace.dram> [--at N]
+```
+
+- **中央** — スタックの hex ビュー。`sp` より上が生存、下が**幽霊**
+  (pop 済みでまだ上書きされていないバイト)。書き換わった直後は琥珀色に光り、
+  時間とともに通常色へ戻る。変数スロットは背景色の帯で示す
+  (青 = 生存、赤 = 死亡)
+- **下** — 選択したヒープブロックの hex ビュー
+- **左** — コールスタックと変数一覧。値のプレビュー付き
+- **右** — 生存ヒープブロック一覧。クリックで下のペインに表示
+- **上** — 再生・逆再生・1 イベントずつのステップ、速度、タイムライン
+
+`--at N` で特定の時点を直接開ける。長いトレースの「あの瞬間」を人に見せるとき用。
+
+見どころは**幽霊が踏み潰される瞬間**で、同じ深さの兄弟呼び出しが同じスタック領域を
+再利用するため、直前の関数のローカル変数が上書きされていくのがそのまま見える。
 
 ## 何が記録されるか
 
@@ -112,10 +132,13 @@ cargo run --bin dram-dump   -- trace.dram -v
 
 ## この先
 
-- P2: `dram-viewer` (egui) — hex ビュー、タイムラインスクラバ、コールスタック。
-  状態復元は `dram_core::replay` に済んでいるので、残りは描画。
-- P3: 記録バックエンドの差し替え (Frida / LLDB で再ビルド不要の対象へ)。
-  `dram-core` のスキーマは据え置ける。
+- ペインを別ウィンドウに切り離す (egui の viewport)。マルチモニタ用
+- 任意の番地をクリックして「その 8 バイトの値の履歴」を出す。
+  実機のメモリエディタには作れない、リプレイならではの機能
+- 記録の一時停止 / 再開 (`dram::pause()` / `resume()`)。今は `init`/`finish` で
+  区間を切るしかない
+- 記録バックエンドの差し替え (Frida / LLDB で再ビルド不要の対象へ)。
+  `dram-core` のスキーマは据え置ける
 
 ## ライセンス
 

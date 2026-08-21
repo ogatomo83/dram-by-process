@@ -1,0 +1,19 @@
+[package]
+name = "dram-viewer"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+description = "Replay a .dram trace as an animated memory view"
+
+[[bin]]
+name = "dram-viewer"
+path = "src/main.rs"
+
+[dev-dependencies]
+dram = { path = "../dram" }
+
+[dependencies]
+dram-core.workspace = true
+eframe = "0.36"
+egui = "0.36"
